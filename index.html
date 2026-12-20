@@ -106,12 +106,22 @@ h2.sec{font-size:15px;font-weight:600;color:var(--text2);margin:22px 0 4px}
 .mid{display:flex;justify-content:center;align-items:flex-end;gap:16px;min-height:130px}
 .pile{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--text2);min-height:0;padding:0;font-weight:500}
 .pile .card{width:66px}
-.pile.held .card{width:76px}
+.pile.held .card{width:clamp(92px,27vw,112px)}
+.pile.held{color:var(--lemon)}
 .say{margin:14px 0 0;text-align:center;font-size:15px;color:var(--text2);min-height:44px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:0 6px}
 .say.mine{color:var(--ivory);font-weight:600}
 .say .pw{padding:1px 8px;border-radius:6px;background:var(--lemon);color:var(--lemon-ink);font-size:12px}
-.myhand{display:flex;justify-content:center;align-items:flex-start;margin:10px 0 4px;min-height:146px;padding-top:12px}
-.myhand .card{width:clamp(64px,20vw,86px);margin:0 -2px;transition:transform .18s var(--ease)}
+.myhand{display:grid;grid-template-columns:repeat(2,auto);justify-content:center;gap:14px 18px;margin:14px 0 8px}
+.myhand.wide{grid-template-columns:repeat(3,auto)}
+.myhand .card{width:clamp(70px,21vw,88px);transition:transform .18s var(--ease),opacity .15s}
+.myhand.wide .card{width:clamp(60px,18vw,78px)}
+.myhand .card.sel{transform:translateY(-8px)}
+.card[data-drag]{touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.card.lifted{opacity:.25}
+.ghost{position:fixed;left:0;top:0;pointer-events:none;z-index:40;filter:drop-shadow(0 14px 18px rgba(0,0,0,.5))}
+.zone{outline:2px dashed rgba(243,198,35,.7);outline-offset:5px;border-radius:9px}
+.zone.hot{outline:3px solid var(--lemon)}
+.hint{text-align:center;font-size:13px;color:var(--muted);margin-top:8px}
 .mylabel{text-align:center;font-size:13px;color:var(--muted)}
 .mylabel b{color:var(--lemon);font-weight:600}
 .dock{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.dock>*{flex:1 1 130px}
@@ -170,7 +180,7 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 
 let S=store.get('napoli-session',null);
 let V=null;
-const ui={match:false,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined};
+const ui={peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0};
 let channel=null,poll=null,toastT=null,bannerT=null;
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),3200)}
@@ -209,7 +219,7 @@ function setView(v){
   if(!v)return;
   if(V&&V.v>v.v)return;
   if(V&&V.v===v.v&&V.code===v.code)return;
-  if(V&&V.handNo!==v.handNo){ui.peek=[];ui.p9=null;ui.match=false;ui.flash={}}
+  if(V&&V.handNo!==v.handNo){ui.peek=[];ui.p9=null;ui.flash={}}
   const first=!V||V.code!==v.code;
   V=v;
   const seenKey='napoli-seen-'+v.code;
@@ -280,6 +290,7 @@ const shareUrl=()=>location.origin+location.pathname+'?p='+(S?S.code:'');
 
 // ---------- schermate ----------
 function render(){
+  if(ui.drag){ui.dirty=true;return} // non ridisegnare mentre trascini
   const app=$('app');
   if(S&&!V){app.innerHTML=`<div class="bar"><span class="brand">${STAR}<b>Napoli</b></span></div><p style="color:var(--text2)">Mi collego alla partita…</p><button class="b-alt" data-a2="reset">Torna all'inizio</button>`;app.querySelector('[data-a2]').onclick=leave;return}
   if(!S){app.innerHTML=homeHTML();bindHome();return}
@@ -313,7 +324,8 @@ function rulesHTML(){
   <p>Al tuo turno peschi dal mazzo o prendi l'ultimo scarto. Poi scarti quella carta, oppure la tieni al posto di una delle tue e scarti quella.</p>
   <p>Dall'Asso al 7 le carte valgono il loro numero. Il Fante vale 0, il Cavallo 9, il Re 10. Se scarti il Cavallo scambi una tua carta con una di un avversario. Se scarti il Re guardi una tua carta. Se ne scarti due, il potere vale due volte.</p>
   <p>Se peschi dal mazzo una carta uguale all'ultima scartata e la scarti, puoi pescare ancora, una volta per turno.</p>
-  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può buttarla sopra con il tasto Doppione. Vale solo il primo. Se sbagli riprendi la carta e ne peschi un'altra.</p>
+  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può trascinarla sugli scarti. Vale solo il primo. Se sbagli riprendi la carta e ne peschi un'altra.</p>
+  <p>La prima carta degli scarti resta coperta finché tutti non hanno guardato le proprie carte, poi si gira.</p>
   <p>Quando pensi di avere pochi punti, <b>bussi</b>: gli altri fanno un ultimo turno. Chi ha più punti in mano perde la mano.</p></details>`;
 }
 function bindHome(){
@@ -352,68 +364,66 @@ function lobbyHTML(){
 
 function gameHTML(){
   const m=me(), myTurn=V.turnId===V.me.id, pws=myPowers(), pw=pws[0];
-  const top=V.discardTop, now=Date.now();
+  const top=V.discardTop, now=Date.now(), playing=V.phase==='play'&&!m.out;
   let say='',mine=false;
   if(m.out)say='Sei fuori da questa partita: guarda come va a finire';
   else if(V.phase==='peek'){
     if(!m.peeked){mine=true;say=`Tocca 2 carte da guardare (${ui.peek.length} di 2). Restano scoperte pochi secondi`}
-    else say='Aspetta che gli altri guardino le loro carte';
-  }else if(ui.match){mine=true;say=top!=null?`Doppione: tocca la tua carta uguale al ${val(top)}`:'Non ci sono scarti'}
-  else if(pw){mine=true;
+    else say='Aspetta che gli altri guardino le loro carte. Poi si gira la prima carta';
+  }else if(pw){mine=true;
     const more=pws.length>1?`<span class="pw">${pws.length} poteri</span>`:'';
     if(pw.type===10)say=`<span>Re: tocca una tua carta per guardarla</span>${more}`;
-    else say=`<span>${ui.p9==null?'Cavallo: tocca la tua carta da scambiare':'Ora tocca la carta di un avversario'}</span>${more}`;
+    else say=`<span>${ui.p9==null?'Cavallo: trascina una tua carta su quella di un avversario':'Ora tocca la carta di un avversario'}</span>${more}`;
   }else if(myTurn){mine=true;
-    if(V.step==='start')say=`Tocca a te: pesca dal mazzo o prendi lo scarto${V.knockedBy?'':', oppure bussa'}`;
-    else if(V.step==='holding')say=`Hai in mano ${cname(V.me.held)}: scartala o tocca una tua carta per tenerla`;
-    else if(V.step==='redraw')say='Hai scartato una carta uguale: puoi pescare ancora una volta';
+    if(V.step==='start')say=`Tocca a te: tocca il mazzo per pescare${top!=null?', o trascina lo scarto su una tua carta':''}`;
+    else if(V.step==='holding')say='Trascina la carta sugli scarti per scartarla, o su una tua carta per tenerla';
+    else if(V.step==='redraw')say='Carta uguale: puoi pescare ancora una volta';
   }else{
     const t=esc(nameOf(V.turnId));
     say=V.step==='power'&&V.power?`${t} sta usando il ${V.power.type===9?'Cavallo':'Re'}`:V.step==='redraw'?`${t} può pescare ancora`:`Tocca a ${t}`;
   }
-  const pick9=pw&&pw.type===9&&ui.p9!=null;
+  const pick9=pw&&pw.type===9;
   const host=V.me.isHost;
   const seats=V.players.filter(p=>p.id!==V.me.id&&!p.removed).map(p=>`<div class="seat ${p.id===V.turnId?'turn':''} ${p.out?'out':''}">
     <button class="who" data-x="seat" data-t="${p.id}" ${host?'':'tabindex="-1"'}>${ava(p)}<span class="nm">${esc(p.name)}</span></button>
     <div class="meta">${p.out?'fuori':V.settings.mode==='vite'?livesDots(p.lives,V.settings.lives):`${p.total} punti`}${p.id===V.knockedBy?' · ha bussato':''}</div>
-    <div class="hand">${p.slots.map((x,j)=>x?back(pick9&&!p.out?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):'').join('')}</div></div>`).join('');
+    <div class="hand">${p.slots.map((x,j)=>x?back(pick9&&!p.out&&ui.p9!=null?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):'').join('')}</div></div>`).join('');
   const startable=myTurn&&(V.step==='start'||V.step==='redraw');
   const topChanged=ui.lastTop!==undefined&&top!==ui.lastTop; ui.lastTop=top;
+  const holding=myTurn&&V.me.held!=null;
+  const topDrag=myTurn&&V.step==='start'&&top!=null;
   const center=`<div class="mid">
     <button class="pile" data-x="draw" aria-label="Mazzo, ${V.deckCount} carte">${V.deckCount?back(startable?'can':'','','Mazzo','span'):'<span class="card empty"></span>'}<span>Mazzo ${V.deckCount}</span></button>
-    ${myTurn&&V.me.held!=null?`<div class="pile held">${face(V.me.held,'flip','','span')}<span>In mano</span></div>`:''}
-    ${V.held&&!myTurn?`<div class="pile">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata','span')}<span>In mano a ${esc(nameOf(V.turnId))}</span></div>`:''}
-    <button class="pile" data-x="take" aria-label="Scarti">${top!=null?face(top,`${myTurn&&V.step==='start'?'can':''} ${topChanged?'drop':''}`,'','span'):'<span class="card empty"></span>'}<span>Scarti</span></button>
+    ${holding?`<div class="pile held">${face(V.me.held,'flip','data-drag="held" data-x="discard"')}<span>Pescata</span></div>`:''}
+    ${V.held&&!myTurn?`<div class="pile">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata','span')}<span>Pescata da ${esc(nameOf(V.turnId))}</span></div>`:''}
+    <div class="pile" data-zone="discard">${V.discardHidden?back('','','Prima carta, ancora coperta','span'):top!=null?face(top,`${topDrag?'can':''} ${topChanged?'drop':''}`,topDrag?'data-drag="top" data-x="take"':'data-x="take"'):'<span class="card empty"></span>'}<span>Scarti</span></div>
   </div>`;
-  const canTapMine=!m.out&&((V.phase==='peek'&&!m.peeked)||ui.match||pw||(myTurn&&V.step==='holding'));
   const n=m.slots.length;
+  const canTap=!m.out&&((V.phase==='peek'&&!m.peeked)||pw||(myTurn&&V.step==='holding'));
   const hand=m.slots.map((x,i)=>{
-    const rot=(i-(n-1)/2)*4, lift=Math.abs(i-(n-1)/2)*3;
     if(!x)return `<span class="card empty" style="visibility:hidden"></span>`;
     const f=ui.flash[i];
     const sel=ui.peek.includes(i)||ui.p9===i;
-    const st=`style="transform:translateY(${sel?lift-12:lift}px) rotate(${rot}deg)"`;
-    if(f&&f.until>now){const cls=f.fresh?'flip':'';f.fresh=false;return face(f.card,`${cls} ${sel?'sel':''}`,`data-m="${i}" ${st}`)}
-    return back(`${sel?'sel':''} ${canTapMine&&!sel?'can':''}`,`data-m="${i}" ${st}`,`Tua carta ${i+1}`);
+    const drag=playing?'data-drag="mine"':'';
+    if(f&&f.until>now){const cls=f.fresh?'flip':'';f.fresh=false;return face(f.card,`${cls} ${sel?'sel':''}`,`data-m="${i}" ${drag}`)}
+    return back(`${sel?'sel':''} ${canTap&&!sel?'can':''}`,`data-m="${i}" ${drag}`,`Tua carta ${i+1}`);
   }).join('');
   const btn=[];
-  if(V.phase==='play'&&!m.out){
-    if(myTurn&&V.step==='start'&&!ui.match){
+  if(playing){
+    if(myTurn&&V.step==='start'){
       btn.push(`<button class="b-main" data-x="draw">Pesca</button>`);
-      if(top!=null)btn.push(`<button class="b-alt" data-x="take">Prendi lo scarto</button>`);
       if(!V.knockedBy)btn.push(`<button class="b-red" data-x="knock">Busso</button>`);
     }
-    if(myTurn&&V.step==='holding'&&!ui.match)btn.push(`<button class="b-main" data-x="discard">Scarta questa carta</button>`);
-    if(myTurn&&V.step==='redraw'&&!ui.match){btn.push(`<button class="b-main" data-x="draw">Pesca ancora</button>`);btn.push(`<button class="b-alt" data-x="pass">Finisci il turno</button>`)}
-    if(pw&&!ui.match)btn.push(`<button class="b-alt" data-x="skip">Non usare il potere</button>`);
-    if(top!=null&&m.slots.some(Boolean))btn.push(`<button class="dbl ${ui.match?'b-on':'b-alt'}" data-x="match">${ui.match?'Annulla doppione':`Doppione sul ${val(top)}`}</button>`);
+    if(myTurn&&V.step==='redraw'){btn.push(`<button class="b-main" data-x="draw">Pesca ancora</button>`);btn.push(`<button class="b-alt" data-x="pass">Finisci il turno</button>`)}
+    if(pw)btn.push(`<button class="b-alt" data-x="skip">Non usare il potere</button>`);
   }
   return `<div class="bar"><span class="brand">${STAR}<b>Mano ${V.handNo}</b></span>${V.knockedBy?`<span class="chip last">Ultimo giro</span>`:''}<span class="sp"></span><span class="chip">${esc(V.code)}</span></div>
   <div class="seats">${seats}</div>
   <div class="felt">${center}
     <div class="say ${mine?'mine':''}" aria-live="polite">${say}</div>
-    <div class="myhand">${hand}</div>
+    <div class="myhand ${n>4?'wide':''}">${hand}</div>
     <div class="mylabel">Le tue carte ${V.settings.mode==='vite'?livesDots(m.lives,V.settings.lives):`· <b>${m.total}</b> punti`}</div>
+    ${playing&&top!=null?`<div class="hint">Doppione: trascina la tua carta uguale sugli scarti</div>`:''}
   </div>
   <div class="dock">${btn.join('')}</div>
   <div class="feed">${V.log.slice(-4).reverse().map(l=>`<div>${esc(l.t)}</div>`).join('')}</div>
@@ -464,6 +474,7 @@ function sheetHTML(){
 // ---------- tocchi ----------
 document.addEventListener('click',async e=>{
   if(!S||!V)return;
+  if(Date.now()<ui.noClick)return;
   const t=e.target.closest('[data-x],[data-m],[data-o]');
   if(!t)return;
   const x=t.dataset.x;
@@ -485,17 +496,15 @@ document.addEventListener('click',async e=>{
   if(x==='lives')return act('settings',{mode:V.settings.mode,lives:+t.dataset.v});
   if(x==='start'){ui.flash={};return act('start')}
   if(x==='end')return act('end');
-  if(x==='match'){ui.match=!ui.match;render();return}
   if(x==='skip')return act('power',{skip:true});
   if(x==='knock')return act('knock');
   if(x==='pass')return act('pass');
   if(x==='draw'){if(V.turnId===V.me.id&&(V.step==='start'||V.step==='redraw'))return act('draw');return}
   if(x==='take'){if(V.turnId===V.me.id&&V.step==='start')return act('take');return}
-  if(x==='discard')return act('discard');
+  if(x==='discard'){if(V.turnId===V.me.id&&V.step==='holding')return act('discard');return}
   if(t.dataset.m!=null){
     const i=+t.dataset.m, m=me(), pw=myPower();
     if(m.out)return;
-    if(ui.match){ui.match=false;render();return act('match',{slot:i})}
     if(V.phase==='peek'&&!m.peeked){
       if(ui.peek.includes(i))ui.peek=ui.peek.filter(k=>k!==i);else if(ui.peek.length<2)ui.peek.push(i);
       render();
@@ -516,6 +525,71 @@ document.addEventListener('click',async e=>{
   }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ui.sheet){ui.sheet=null;render()}});
+
+// ---------- trascinare le carte ----------
+// held: carta pescata -> scarti (scarta) o tua carta (tienila)
+// mine: tua carta -> scarti (doppione) o carta avversaria (Cavallo)
+// top: scarto -> tua carta (prendilo e mettilo al suo posto)
+function zonesFor(kind){
+  const z=[];
+  const pw=myPower();
+  if(kind==='held'){z.push(...document.querySelectorAll('[data-zone=discard]'),...document.querySelectorAll('.myhand [data-m]'))}
+  if(kind==='mine'){z.push(...document.querySelectorAll('[data-zone=discard]'));if(pw&&pw.type===9)z.push(...document.querySelectorAll('.seat [data-o]'))}
+  if(kind==='top')z.push(...document.querySelectorAll('.myhand [data-m]'));
+  return z;
+}
+function zoneAt(x,y,zones){
+  const el=document.elementFromPoint(x,y);
+  return el&&zones.find(z=>z===el||z.contains(el))||null;
+}
+document.addEventListener('pointerdown',e=>{
+  if(!S||!V||ui.drag||e.button>0)return;
+  const src=e.target.closest('[data-drag]');
+  if(!src)return;
+  ui.drag={src,kind:src.dataset.drag,x0:e.clientX,y0:e.clientY,on:false,ghost:null,zones:[],hot:null,id:e.pointerId};
+});
+document.addEventListener('pointermove',e=>{
+  const d=ui.drag; if(!d||e.pointerId!==d.id)return;
+  if(!d.on){
+    if(Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<8)return;
+    d.on=true;
+    const r=d.src.getBoundingClientRect();
+    d.dx=d.x0-r.left; d.dy=d.y0-r.top;
+    d.ghost=d.src.cloneNode(true); d.ghost.classList.add('ghost'); d.ghost.classList.remove('can','sel','flip','drop');
+    d.ghost.style.width=r.width+'px'; document.body.appendChild(d.ghost);
+    d.src.classList.add('lifted');
+    d.zones=zonesFor(d.kind).filter(z=>z!==d.src&&!z.contains(d.src)); d.zones.forEach(z=>z.classList.add('zone'));
+  }
+  e.preventDefault();
+  d.ghost.style.transform=`translate(${e.clientX-d.dx}px,${e.clientY-d.dy}px) rotate(-4deg) scale(1.06)`;
+  const hot=zoneAt(e.clientX,e.clientY,d.zones);
+  if(hot!==d.hot){if(d.hot)d.hot.classList.remove('hot');if(hot)hot.classList.add('hot');d.hot=hot}
+},{passive:false});
+function endDrag(e,cancel){
+  const d=ui.drag; if(!d||(e&&e.pointerId!==d.id))return;
+  ui.drag=null;
+  if(!d.on){if(ui.dirty){ui.dirty=false;render()}return}
+  ui.noClick=Date.now()+350;
+  d.ghost.remove(); d.src.classList.remove('lifted'); d.zones.forEach(z=>z.classList.remove('zone','hot'));
+  const z=cancel?null:zoneAt(e.clientX,e.clientY,d.zones);
+  if(ui.dirty){ui.dirty=false;render()}
+  if(!z)return;
+  const toDiscard=z.dataset.zone==='discard';
+  if(d.kind==='held'){if(toDiscard)act('discard');else if(z.dataset.m!=null)act('swap',{slot:+z.dataset.m});return}
+  if(d.kind==='mine'){
+    const i=+d.src.dataset.m;
+    if(toDiscard)return act('match',{slot:i});
+    if(z.dataset.o!=null)return act('power',{slot:i,target:z.dataset.o,targetSlot:+z.dataset.j});
+    return;
+  }
+  if(d.kind==='top'&&z.dataset.m!=null){
+    const slot=+z.dataset.m;
+    (async()=>{await act('take');if(V.turnId===V.me.id&&V.step==='holding')act('swap',{slot})})();
+  }
+}
+document.addEventListener('pointerup',e=>endDrag(e,false));
+document.addEventListener('pointercancel',e=>endDrag(e,true));
+document.addEventListener('contextmenu',e=>{if(e.target.closest('[data-drag]'))e.preventDefault()});
 
 // avvio
 {const inv=(new URLSearchParams(location.search).get('p')||'').toUpperCase();
