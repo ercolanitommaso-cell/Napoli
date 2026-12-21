@@ -46,6 +46,7 @@ function applyFlips(){
     void el.offsetWidth;
     el.classList.toggle('up',target);
     el.classList.add(target?'go-up':'go-down');
+    if(!key.startsWith('r'))swish(0,.14);
     const delay=parseFloat(getComputedStyle(el).getPropertyValue('--d'))||0;
     if(ui.next[key])ui.next[key].t0=performance.now()+delay;
     el.addEventListener('animationend',e=>{if(e.target.classList.contains('inner'))el.classList.remove('go-up','go-down')},{once:false});
@@ -58,7 +59,7 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 
 let S=store.get('napoli-session',null);
 let V=null;
-const ui={peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
+const ui={lastDrop:0,lastSwap:null,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
 let poll=null,toastT=null,bannerT=null,flipT=null,clockSkew=0;
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),3200)}
@@ -100,6 +101,8 @@ function setView(v){
   if(V&&V.v===v.v&&V.code===v.code)return;
   if(V&&V.handNo!==v.handNo){ui.peek=[];ui.p9=null;ui.flash={}}
   const first=!V||V.code!==v.code;
+  const before=first?null:snapRects();
+  const prevV=V;
   V=v;
   const seenKey='napoli-seen-'+v.code;
   const seen=new Set(store.get(seenKey,[]));
@@ -112,7 +115,8 @@ function setView(v){
     setTimeout(render,ms+50);
   }
   if(changed)store.set(seenKey,[...seen].slice(-60));
-  if(!first)for(const e of v.log)if(e.n>ui.lastLog)showBanner(e);
+  const fresh=first?[]:v.log.filter(e=>e.n>ui.lastLog);
+  for(const e of fresh)showBanner(e);
   ui.lastLog=v.log.length?v.log[v.log.length-1].n:0;
   if(!myPower())ui.p9=null;
   clearTimeout(flipT);
@@ -121,7 +125,122 @@ function setView(v){
     flipT=setTimeout(()=>{if(V&&V.phase==='peek')act('tick')},wait);
   }
   render();
+  if(before&&!ui.drag)tableFx(prevV,v,fresh,before);
 }
+// ---------- suoni (generati, niente file) ----------
+let actx=null;
+const soundOn=()=>store.get('napoli-sound',true);
+function audio(){
+  if(!soundOn())return null;
+  try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume()}catch(e){return null}
+  return actx;
+}
+document.addEventListener('pointerdown',()=>{if(soundOn()&&!actx)audio()},{once:true});
+function noise(ctx,dur){const b=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*dur),ctx.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;const s=ctx.createBufferSource();s.buffer=b;return s}
+function swish(delay=0,vol=.22){
+  const c=audio();if(!c)return;const t=c.currentTime+delay;
+  const s=noise(c,.18),f=c.createBiquadFilter(),g=c.createGain();
+  f.type='bandpass';f.frequency.setValueAtTime(1800,t);f.frequency.exponentialRampToValueAtTime(5200,t+.12);f.Q.value=.9;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.03);g.gain.exponentialRampToValueAtTime(.001,t+.16);
+  s.connect(f).connect(g).connect(c.destination);s.start(t);s.stop(t+.2);
+}
+function tap(delay=0,vol=.35,freq=900){
+  const c=audio();if(!c)return;const t=c.currentTime+delay;
+  const s=noise(c,.06),f=c.createBiquadFilter(),g=c.createGain();
+  f.type='lowpass';f.frequency.value=freq;
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.06);
+  s.connect(f).connect(g).connect(c.destination);s.start(t);s.stop(t+.08);
+}
+function tone(freqs,delay=0,vol=.12,len=.14,type='triangle'){
+  const c=audio();if(!c)return;
+  freqs.forEach((fq,i)=>{const t=c.currentTime+delay+i*len*.85,o=c.createOscillator(),g=c.createGain();
+    o.type=type;o.frequency.value=fq;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.015);g.gain.exponentialRampToValueAtTime(.001,t+len);
+    o.connect(g).connect(c.destination);o.start(t);o.stop(t+len+.02)});
+}
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+
+// ---------- carte in volo sul tavolo ----------
+const rectOf=el=>{if(!el)return null;const r=el.getBoundingClientRect();return r.width?{x:r.left,y:r.top,w:r.width,h:r.height}:null};
+function snapRects(){
+  const seats={};document.querySelectorAll('.seat[data-pid]').forEach(s=>seats[s.dataset.pid]=rectOf(s.querySelector('.hand .card'))||rectOf(s));
+  return {held:rectOf(document.querySelector('.pile.held .card')),discard:rectOf(document.querySelector('[data-zone=discard] .card')),
+    deck:rectOf(document.querySelector('[data-x=draw] .stack')),seats,mine:[...document.querySelectorAll('.myhand [data-m]')].map(rectOf)};
+}
+function fly(a,b,{card=null,delay=0,dur=460,spin=0,hide=null}={}){
+  if(!a||!b||reduceMotion())return;
+  const el=document.createElement('span');
+  el.className='card flyer';
+  el.innerHTML=svgOf(card!=null?'c-'+card:'c-back');
+  el.style.cssText=`left:${a.x}px;top:${a.y}px;width:${a.w}px`;
+  document.body.appendChild(el);
+  const dx=b.x-a.x+(b.w-a.w)/2, dy=b.y-a.y+(b.h-a.h)/2, k=b.w/a.w, lift=Math.min(60,Math.hypot(dx,dy)*.18);
+  if(hide)hide.style.visibility='hidden';
+  const anim=el.animate([
+    {transform:'translate(0,0) rotate(0deg) scale(1)',opacity:1},
+    {offset:.55,transform:`translate(${dx*.55}px,${dy*.55-lift}px) rotate(${spin*.6}deg) scale(${(1+k)/2*1.08})`,opacity:1},
+    {transform:`translate(${dx}px,${dy}px) rotate(${spin}deg) scale(${k})`,opacity:1}
+  ],{duration:dur,delay,easing:'cubic-bezier(.3,.55,.25,1)',fill:'both'});
+  anim.finished.then(()=>{el.remove();if(hide)hide.style.visibility=''}).catch(()=>el.remove());
+}
+function whoIs(text){
+  let best=null;
+  for(const p of V.players)if(text.startsWith(p.name+' ')&&(!best||p.name.length>best.name.length))best=p;
+  return best;
+}
+function tableFx(prev,v,fresh,before){
+  const now=snapRects();
+  const discardEl=document.querySelector('[data-zone=discard] .card');
+  const mine=V.me.id;
+  let dealt=false;
+  for(const e of fresh){
+    const t=e.t, p=whoIs(t), isMe=p&&p.id===mine;
+    const seat=p&&(isMe?null:(now.seats[p.id]||before.seats[p.id]));
+    if(/^Mano \d+: ognuno guarda/.test(t)&&!dealt){dealt=true;dealFx(now);continue}
+    if(/ pesca dal mazzo$/.test(t)){swish();if(!isMe)fly(before.deck||now.deck,seat,{spin:-8});continue}
+    if(/ prende .* dagli scarti$/.test(t)){swish();if(!isMe)fly(before.discard,seat,{card:prev&&prev.discardTop,spin:6});continue}
+    if(/ (scarta|cambia una carta e scarta) /.test(t)){
+      tap(.22);
+      const from=isMe?(Date.now()-ui.lastDrop<900?null:(/cambia/.test(t)&&ui.lastSwap!=null?before.mine[ui.lastSwap]:before.held)):seat;
+      fly(from,now.discard,{card:v.discardTop,spin:isMe?-14:18,hide:discardEl,dur:430});
+      continue;
+    }
+    if(/ butta il doppione: /.test(t)){
+      tone([660,990],0,.1,.12);buzz(isMe?[20,40,20]:15);
+      if(!isMe)fly(seat,now.discard,{card:v.discardTop,spin:22,hide:discardEl,dur:380});
+      continue;
+    }
+    if(/ sbaglia il doppione/.test(t)){tone([220,165],0,.1,.18,'sawtooth');if(isMe)buzz([60,40,60]);if(!isMe)fly(now.deck,seat,{delay:120});continue}
+    if(/ bussa! /.test(t)){tap(0,.6,420);tap(.16,.6,420);buzz([30,80,30]);continue}
+    if(/ scambia una sua carta con una di /.test(t)){
+      const other=V.players.find(q=>t.endsWith(' '+q.name));
+      const a=isMe?before.mine[ui.lastSwap??0]:seat, b=other&&(other.id===mine?now.mine[0]:now.seats[other.id]);
+      swish();fly(a,b,{spin:10});fly(b,a,{spin:-10,delay:60});
+      continue;
+    }
+    if(/^Si gira la prima carta/.test(t)){swish(.05);continue}
+    if(/^Fine mano/.test(t)){tone([523,659,784],.1,.08,.16);continue}
+  }
+  // tocca a te
+  if(prev&&prev.turnId!==mine&&v.turnId===mine&&v.phase==='play'){tone([740,988],0,.09,.12);buzz(25);document.querySelector('.felt')?.classList.add('myturn')}
+}
+function dealFx(now){
+  if(reduceMotion())return;
+  const order=V.players.filter(p=>!p.out&&!p.removed);
+  const myCards=[...document.querySelectorAll('.myhand [data-m]')];
+  myCards.forEach(c=>c.style.visibility='hidden');
+  let n=0;
+  for(let r=0;r<4;r++)for(const p of order){
+    const d=n*70;n++;
+    swish(d/1000,.12);
+    if(p.id===V.me.id){
+      const el=myCards[r];
+      if(!el)continue;
+      const to=rectOf(el);
+      setTimeout(()=>{fly(now.deck,to,{dur:380,spin:-6});setTimeout(()=>{el.style.visibility=''},380)},d);
+    }else fly(now.deck,now.seats[p.id],{delay:d,dur:380,spin:6});
+  }
+}
+
 async function refresh(){if(!S)return;try{const j=await api('view');setView(j.view)}catch(e){}}
 async function act(action,extra){
   if(ui.busy&&action!=='match')return;
@@ -263,7 +382,7 @@ function gameHTML(){
   }
   const pick9=pw&&pw.type===9;
   const host=V.me.isHost;
-  const seats=V.players.filter(p=>p.id!==V.me.id&&!p.removed).map(p=>`<div class="seat ${p.id===V.turnId?'turn':''} ${p.out?'out':''}">
+  const seats=V.players.filter(p=>p.id!==V.me.id&&!p.removed).map(p=>`<div class="seat ${p.id===V.turnId?'turn':''} ${p.out?'out':''}" data-pid="${p.id}">
     <button class="who" data-x="seat" data-t="${p.id}" ${host?'':'tabindex="-1"'}>${ava(p)}<span class="nm">${esc(p.name)}</span></button>
     <div class="meta">${p.id===V.turnId?'<span class="tag">di turno</span> ':''}${p.out?'fuori':V.settings.mode==='vite'?livesDots(p.lives,V.settings.lives):`${p.total} punti`}${p.id===V.knockedBy?' · ha bussato':''}</div>
     <div class="hand">${p.slots.map((x,j)=>x?back(pick9&&!p.out&&ui.p9!=null?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):'').join('')}</div></div>`).join('');
@@ -340,6 +459,7 @@ function sheetHTML(){
     const others=V.players.filter(p=>p.id!==V.me.id&&!p.removed);
     return `<div class="sheet" data-x="close"><div role="dialog" aria-modal="true" aria-label="Menu"><h3>Partita ${esc(V.code)}</h3><p>${host?'Puoi togliere chi ha lasciato la partita.':'Se esci, puoi rientrare dallo stesso telefono con il link.'}</p>
     ${host&&others.length?`<div class="plist" style="margin-bottom:14px">${others.map(p=>`<div class="prow">${ava(p)}<span class="n">${esc(p.name)}</span><button class="b-alt" data-x="kick" data-t="${p.id}" style="min-height:36px;padding:0 12px;font-size:14px">Togli</button></div>`).join('')}</div>`:''}
+    <div class="row" style="margin-bottom:8px"><button class="b-alt" data-x="sound">${soundOn()?'Suoni: accesi':'Suoni: spenti'}</button></div>
     <div class="row"><button class="b-alt" data-x="share">Manda il link</button><button class="b-alt" data-x="leave">Esci dalla partita</button></div>
     <div class="row" style="margin-top:8px"><button class="b-main" data-x="close">Torna al gioco</button></div></div></div>`;
   }
@@ -359,6 +479,7 @@ document.addEventListener('click',async e=>{
   const x=t.dataset.x;
   if(x==='close'){if(t.classList.contains('sheet')&&e.target.closest('.sheet>div'))return;ui.sheet=null;render();return}
   if(x==='menu'){ui.sheet={type:'menu'};render();return}
+  if(x==='sound'){store.set('napoli-sound',!soundOn());if(soundOn())tone([660],0,.08);render();return}
   if(x==='leave'){ui.sheet={type:'leave'};render();return}
   if(x==='exitgo'){leave();return}
   if(x==='exit'){if(V.phase==='over'||V.phase==='lobby')leave();else{ui.sheet={type:'leave'};render()}return}
@@ -394,12 +515,12 @@ document.addEventListener('click',async e=>{
       if(pw.type===10)return act('power',{slot:i});
       ui.p9=ui.p9===i?null:i;render();return;
     }
-    if(V.turnId===V.me.id&&V.step==='holding')return act('swap',{slot:i});
+    if(V.turnId===V.me.id&&V.step==='holding'){ui.lastSwap=i;return act('swap',{slot:i})}
     return;
   }
   if(t.dataset.o!=null){
     const pw=myPower();
-    if(pw&&pw.type===9&&ui.p9!=null){const slot=ui.p9;ui.p9=null;return act('power',{slot,target:t.dataset.o,targetSlot:+t.dataset.j})}
+    if(pw&&pw.type===9&&ui.p9!=null){const slot=ui.p9;ui.p9=null;ui.lastSwap=slot;return act('power',{slot,target:t.dataset.o,targetSlot:+t.dataset.j})}
     if(pw&&pw.type===9)toast('Prima tocca una tua carta');
   }
 });
@@ -436,11 +557,13 @@ document.addEventListener('pointermove',e=>{
     d.dx=d.x0-r.left; d.dy=d.y0-r.top;
     d.ghost=d.src.cloneNode(true); d.ghost.classList.add('ghost'); d.ghost.classList.remove('can','sel','drop','go-up','go-down'); d.ghost.removeAttribute('data-key');
     d.ghost.style.width=r.width+'px'; document.body.appendChild(d.ghost);
-    d.src.classList.add('lifted');
+    d.src.classList.add('lifted'); swish(0,.12);
     d.zones=zonesFor(d.kind).filter(z=>z!==d.src&&!z.contains(d.src)); d.zones.forEach(z=>z.classList.add('zone'));
   }
   e.preventDefault();
-  d.ghost.style.transform=`translate(${e.clientX-d.dx}px,${e.clientY-d.dy}px) rotate(-4deg) scale(1.06)`;
+  const vx=e.clientX-(d.lx??e.clientX); d.lx=e.clientX;
+  d.tilt=(d.tilt||0)*.8+Math.max(-18,Math.min(18,vx*1.6))*.2;
+  d.ghost.style.transform=`translate(${e.clientX-d.dx}px,${e.clientY-d.dy}px) rotate(${(-3+d.tilt).toFixed(1)}deg) scale(1.08)`;
   const hot=zoneAt(e.clientX,e.clientY,d.zones);
   if(hot!==d.hot){if(d.hot)d.hot.classList.remove('hot');if(hot)hot.classList.add('hot');d.hot=hot}
 },{passive:false});
@@ -449,16 +572,17 @@ function endDrag(e,cancel){
   ui.drag=null;
   if(!d.on){if(ui.dirty){ui.dirty=false;render()}return}
   ui.noClick=Date.now()+350;
+  ui.lastDrop=Date.now();
   d.ghost.remove(); d.src.classList.remove('lifted'); d.zones.forEach(z=>z.classList.remove('zone','hot'));
   const z=cancel?null:zoneAt(e.clientX,e.clientY,d.zones);
   if(ui.dirty){ui.dirty=false;render()}
   if(!z)return;
   const toDiscard=z.dataset.zone==='discard';
-  if(d.kind==='held'){if(toDiscard)act('discard');else if(z.dataset.m!=null)act('swap',{slot:+z.dataset.m});return}
+  if(d.kind==='held'){if(toDiscard)act('discard');else if(z.dataset.m!=null){ui.lastSwap=+z.dataset.m;act('swap',{slot:+z.dataset.m})}return}
   if(d.kind==='mine'){
     const i=+d.src.dataset.m;
     if(toDiscard)return act('match',{slot:i});
-    if(z.dataset.o!=null)return act('power',{slot:i,target:z.dataset.o,targetSlot:+z.dataset.j});
+    if(z.dataset.o!=null){ui.lastSwap=i;return act('power',{slot:i,target:z.dataset.o,targetSlot:+z.dataset.j})}
     return;
   }
   if(d.kind==='top'&&z.dataset.m!=null){

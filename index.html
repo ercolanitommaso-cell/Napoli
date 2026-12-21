@@ -149,6 +149,10 @@ h2.sec{font-size:15px;font-weight:600;color:var(--text2);margin:22px 0 4px}
 .card.lifted{opacity:.25}
 .ghost{position:fixed;left:0;top:0;pointer-events:none;z-index:40;filter:drop-shadow(0 14px 18px rgba(0,0,0,.5))}
 .ghost::before{display:none}
+.flyer{position:fixed;z-index:36;pointer-events:none;filter:drop-shadow(0 10px 14px rgba(0,0,0,.45));will-change:transform}
+.zone.hot .card{scale:1.07;transition:scale .15s var(--ease)}
+.felt.myturn{animation:myturn .9s var(--ease) 1}
+@keyframes myturn{0%{box-shadow:0 0 0 1px rgba(246,227,184,.25),0 18px 40px rgba(0,0,0,.35),inset 0 2px 14px rgba(0,0,0,.25)}40%{box-shadow:0 0 0 4px rgba(243,198,35,.75),0 18px 40px rgba(0,0,0,.35),inset 0 2px 14px rgba(0,0,0,.25)}100%{box-shadow:0 0 0 1px rgba(246,227,184,.25),0 18px 40px rgba(0,0,0,.35),inset 0 2px 14px rgba(0,0,0,.25)}}
 .zone{outline:2px dashed rgba(243,198,35,.7);outline-offset:5px;border-radius:9px}
 .zone.hot{outline:3px solid var(--lemon)}
 .hint{text-align:center;font-size:13px;color:var(--muted);margin-top:8px}
