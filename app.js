@@ -14,13 +14,51 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&
 const svgOf=id=>`<svg viewBox="0 0 100 160" aria-hidden="true"><use href="#${id}"/></svg>`;
 const face=(c,cls='',attr='',tag='button')=>`<${tag} class="card ${cls}" ${attr} aria-label="${esc(cname(c))}">${svgOf('c-'+c)}</${tag}>`;
 const back=(cls='',attr='',lab='Carta coperta',tag='button')=>`<${tag} class="card ${cls}" ${attr} aria-label="${lab}">${svgOf('c-back')}</${tag}>`;
+// Carta che si gira davvero. key: identità della carta sul tavolo; up: scoperta o no.
+// Si disegna nello stato di prima e poi si anima verso quello nuovo.
+function card3d(key,card,up,cls='',attr='',tag='button',label=''){
+  const prev=ui.shown[key];
+  const was=prev?prev.up:false;
+  const front=card!=null?card:(prev?prev.card:null);
+  // se la carta si sta ancora girando, il nuovo disegno riprende l'animazione dal punto in cui era
+  const el=prev&&prev.t0!=null?performance.now()-prev.t0:1e9;
+  const going=prev&&prev.up===up&&el<FLIP_MS;
+  ui.next[key]={up,card:front,t0:going?prev.t0:null};
+  const lab=label||(up&&card!=null?cname(card):'Carta coperta');
+  const anim=going?` ${up?'go-up':'go-down'}`:'';
+  if(going)attr=attr.replace(/style="[^"]*"/,'')+` style="--d:${-Math.max(0,el)}ms"`;
+  return `<${tag} class="card f3d ${was?'up':''}${anim} ${cls}" data-key="${key}" data-up="${up?1:0}" ${attr} aria-label="${esc(lab)}"><span class="inner"><span class="side back">${svgOf('c-back')}</span><span class="side front">${front!=null?svgOf('c-'+front):''}</span></span></${tag}>`;
+}
+const FLIP_MS=620;
+const reduceMotion=()=>window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+function applyFlips(){
+  const deck=document.querySelector('[data-x=draw] .stack');
+  for(const el of document.querySelectorAll('[data-key]')){
+    const key=el.dataset.key, target=el.dataset.up==='1', isNew=!ui.shown[key];
+    // la carta pescata arriva dal mazzo
+    if(isNew&&key==='held'&&deck&&!reduceMotion()){
+      const a=deck.getBoundingClientRect(), b=el.getBoundingClientRect();
+      el.animate([{transform:`translate(${a.left-b.left}px,${a.top-b.top}px) scale(${a.width/b.width})`},{transform:'none'}],{duration:380,easing:'cubic-bezier(.22,1,.36,1)'});
+    }
+    if(el.classList.contains('up')===target)continue;
+    if(reduceMotion()){el.classList.toggle('up',target);continue}
+    el.classList.remove('go-up','go-down');
+    void el.offsetWidth;
+    el.classList.toggle('up',target);
+    el.classList.add(target?'go-up':'go-down');
+    const delay=parseFloat(getComputedStyle(el).getPropertyValue('--d'))||0;
+    if(ui.next[key])ui.next[key].t0=performance.now()+delay;
+    el.addEventListener('animationend',e=>{if(e.target.classList.contains('inner'))el.classList.remove('go-up','go-down')},{once:false});
+  }
+  ui.shown=ui.next; ui.next={};
+}
 const STAR='<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#a11d2b"/><path d="M20 6l4.2 9.8L34 20l-9.8 4.2L20 34l-4.2-9.8L6 20l9.8-4.2z" fill="#f3c623"/><circle cx="20" cy="20" r="3.2" fill="#a11d2b"/></svg>';
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 
 let S=store.get('napoli-session',null);
 let V=null;
-const ui={peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0};
+const ui={peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
 let poll=null,toastT=null,bannerT=null,flipT=null,clockSkew=0;
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),3200)}
@@ -138,6 +176,7 @@ function render(){
   else if(V.phase==='handover'||V.phase==='over')app.innerHTML=resultsHTML();
   else app.innerHTML=gameHTML();
   app.insertAdjacentHTML('beforeend',sheetHTML());
+  applyFlips();
 }
 
 function fanHTML(){
@@ -234,9 +273,9 @@ function gameHTML(){
   const topDrag=myTurn&&V.step==='start'&&top!=null;
   const center=`<div class="mid">
     <button class="pile" data-x="draw" aria-label="Mazzo, ${V.deckCount} carte">${V.deckCount?`<span class="stack">${back(startable?'can':'','','Mazzo','span')}</span>`:'<span class="card empty"></span>'}<span>Mazzo ${V.deckCount}</span></button>
-    ${holding?`<div class="pile held">${face(V.me.held,'flip','data-drag="held" data-x="discard"')}<span>Pescata</span></div>`:''}
+    ${holding?`<div class="pile held">${card3d('held',V.me.held,true,'','data-drag="held" data-x="discard"')}<span>Pescata</span></div>`:''}
     ${V.held&&!myTurn?`<div class="pile">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata','span')}<span>Pescata da ${esc(nameOf(V.turnId))}</span></div>`:''}
-    <div class="pile" data-zone="discard">${V.discardHidden?back('','','Prima carta, ancora coperta','span'):top!=null?face(top,`${topDrag?'can':''} ${topChanged?'drop':''}`,topDrag?'data-drag="top" data-x="take"':'data-x="take"'):'<span class="card empty"></span>'}<span>Scarti</span></div>
+    <div class="pile" data-zone="discard">${V.discardHidden?card3d('top',null,false,'','','span','Prima carta, ancora coperta'):top!=null?card3d('top',top,true,`${topDrag?'can':''} ${topChanged&&ui.shown.top&&ui.shown.top.up?'drop':''}`,topDrag?'data-drag="top" data-x="take"':'data-x="take"'):'<span class="card empty"></span>'}<span>Scarti</span></div>
   </div>`;
   const n=m.slots.length;
   const canTap=!m.out&&((V.phase==='peek'&&!m.peeked)||pw||(myTurn&&V.step==='holding'));
@@ -245,8 +284,8 @@ function gameHTML(){
     const f=ui.flash[i];
     const sel=ui.peek.includes(i)||ui.p9===i;
     const drag=playing?'data-drag="mine"':'';
-    if(f&&f.until>now){const cls=f.fresh?'flip':'';f.fresh=false;return face(f.card,`${cls} ${sel?'sel':''}`,`data-m="${i}" ${drag}`)}
-    return back(`${sel?'sel':''} ${canTap&&!sel?'can':''}`,`data-m="${i}" ${drag}`,`Tua carta ${i+1}`);
+    const show=f&&f.until>now;
+    return card3d('m'+i,show?f.card:null,!!show,`${sel?'sel':''} ${!show&&canTap&&!sel?'can':''}`,`data-m="${i}" ${drag}`,'button',show?'':`Tua carta ${i+1}`);
   }).join('');
   const btn=[];
   if(playing){
@@ -272,11 +311,11 @@ function gameHTML(){
 
 function resultsHTML(){
   const r=V.results, over=V.phase==='over', host=V.me.isHost, mode=V.settings.mode;
-  const rows=r?r.scores.slice().sort((a,b)=>a.points-b.points).map(x=>{
+  const rows=r?r.scores.slice().sort((a,b)=>a.points-b.points).map((x,row)=>{
     const lost=r.losers.includes(x.id);
     const p=V.players.find(q=>q.id===x.id)||{id:x.id,name:x.name};
     return `<div class="rrow ${lost?'lost':''}">${ava(p)}<div class="n">${esc(x.name)}${x.id===V.me.id?' (tu)':''}<small>${lost?'perde la mano':x.id===r.knockedBy?'ha bussato':'&nbsp;'}</small></div>
-    <div class="cs">${x.cards.map(c=>face(c,'','','span')).join('')}</div><span class="pts">${x.points}</span></div>`;
+    <div class="cs">${x.cards.map((c,k)=>card3d(`r${r.handNo}-${x.id}-${k}`,c,true,'',`style="--d:${(row*4+k)*110}ms"`,'span')).join('')}</div><span class="pts">${x.points}</span></div>`;
   }).join(''):'';
   const list=V.players.filter(p=>!p.removed).slice().sort(mode==='punti'?(a,b)=>a.total-b.total:(a,b)=>b.lives-a.lives);
   const stand=list.map(p=>`<div class="rrow">${ava(p)}<div class="n">${esc(p.name)}</div>${mode==='vite'?(p.out?'<span style="color:var(--muted)">fuori</span>':livesDots(p.lives,V.settings.lives)):`<span class="pts">${p.total}</span>`}</div>`).join('');
@@ -395,7 +434,7 @@ document.addEventListener('pointermove',e=>{
     d.on=true;
     const r=d.src.getBoundingClientRect();
     d.dx=d.x0-r.left; d.dy=d.y0-r.top;
-    d.ghost=d.src.cloneNode(true); d.ghost.classList.add('ghost'); d.ghost.classList.remove('can','sel','flip','drop');
+    d.ghost=d.src.cloneNode(true); d.ghost.classList.add('ghost'); d.ghost.classList.remove('can','sel','drop','go-up','go-down'); d.ghost.removeAttribute('data-key');
     d.ghost.style.width=r.width+'px'; document.body.appendChild(d.ghost);
     d.src.classList.add('lifted');
     d.zones=zonesFor(d.kind).filter(z=>z!==d.src&&!z.contains(d.src)); d.zones.forEach(z=>z.classList.add('zone'));
