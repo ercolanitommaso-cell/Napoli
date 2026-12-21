@@ -371,7 +371,7 @@ function rulesHTML(){
   <p>Al tuo turno peschi dal mazzo o prendi l'ultimo scarto. Poi scarti quella carta, oppure la tieni al posto di una delle tue e scarti quella.</p>
   <p>Dall'Asso al 7 le carte valgono il loro numero. Il Fante vale 0, il Cavallo 9, il Re 10. Se scarti il Cavallo scambi una tua carta con una di un avversario. Se scarti il Re guardi una tua carta. Se ne scarti due, il potere vale due volte.</p>
   <p>Se peschi dal mazzo una carta uguale all'ultima scartata e la scarti, puoi pescare ancora, una volta per turno.</p>
-  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può trascinarla sugli scarti. Vale solo il primo. Se sbagli riprendi la carta e ne peschi un'altra.</p>
+  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può trascinarla sugli scarti. Vale solo il primo, e ognuno ne può fare uno per turno. Se sbagli, la carta resta scoperta un momento, poi la riprendi e ne peschi un'altra. Chi resta senza carte bussa da solo.</p>
   <p>La prima carta degli scarti resta coperta finché tutti non hanno guardato le proprie carte, poi si gira.</p>
   <p>Quando pensi di avere pochi punti, <b>bussi</b>: gli altri fanno un ultimo turno. Chi ha più punti in mano perde la mano.</p></details>`;
 }
@@ -490,7 +490,7 @@ function gameHTML(){
     <div class="mylabel">${ava(m)} <b style="color:var(--text)">${esc(m.name)}</b> ${V.settings.mode==='vite'?livesDots(m.lives,V.settings.lives):`· <b>${m.total}</b> punti`}</div>
   </div>
   <div class="dock">${btn.join('')}</div>
-  ${playing&&top!=null?`<div class="hint">Doppione: trascina la tua carta uguale sugli scarti</div>`:''}
+  ${playing&&top!=null?`<div class="hint">${(V.matchedThisTurn||[]).includes(V.me.id)?'Hai già buttato una carta in questo turno':'Doppione: trascina la tua carta uguale sugli scarti'}</div>`:''}
   <div class="feed">${V.log.slice(-3).reverse().map(l=>`<div>${esc(l.t)}</div>`).join('')}</div>`;
 }
 
@@ -504,9 +504,14 @@ function resultsHTML(){
   }).join(''):'';
   const list=V.players.filter(p=>!p.removed).slice().sort(mode==='punti'?(a,b)=>a.total-b.total:(a,b)=>b.lives-a.lives);
   const stand=list.map(p=>`<div class="rrow">${ava(p)}<div class="n">${esc(p.name)}</div>${mode==='vite'?(p.out?'<span style="color:var(--muted)">fuori</span>':livesDots(p.lives,V.settings.lives)):`<span class="pts">${p.total}</span>`}</div>`).join('');
-  const winner=over&&V.standings&&V.standings[0];
+  // titolo grande: a vite chi ha perso la mano, a punti chi ha fatto meno punti
+  const names=ids=>ids.map(id=>esc((V.players.find(p=>p.id===id)||{}).name||'')).join(' e ');
+  let head='';
+  if(mode==='vite'&&r)head=r.losers.length?`Perde ${names(r.losers)}`:'Nessuno perde: siete pari';
+  else if(mode==='punti'&&over&&V.standings&&V.standings[0])head=`Meno punti: ${esc(V.standings[0].name)}`;
+  else if(mode==='punti'&&r){const min=Math.min(...r.scores.map(x=>x.points));head=`Meno punti: ${names(r.scores.filter(x=>x.points===min).map(x=>x.id))}`}
   return `<div class="bar"><span class="brand">${STAR}<b>${over?'Partita finita':`Fine mano ${r?r.handNo:''}`}</b></span><span class="sp"></span><span class="chip">${esc(V.code)}</span></div>
-  ${winner?`<div class="win">Vince ${esc(winner.name)}</div>`:''}
+  ${head?`<div class="win">${head}</div>`:''}
   ${r?`<h2 class="sec">Le carte di tutti</h2><div class="res">${rows}</div>`:''}
   <h2 class="sec">${mode==='vite'?'Vite rimaste':'Punti totali'}</h2><div class="res">${stand}</div>
   <div class="dock">${over?`<button class="b-main" data-x="exit">Nuova partita</button>`:host?`<button class="b-main" data-x="start">Prossima mano</button><button class="b-alt" data-x="end">Finisci la partita</button>`:`<p class="note" style="font-size:15px">${esc(nameOf(V.hostId))} fa partire la prossima mano.</p>`}</div>
