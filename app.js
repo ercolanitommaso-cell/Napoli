@@ -59,7 +59,7 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 
 let S=store.get('napoli-session',null);
 let V=null;
-const ui={lastEv:0,lastDrop:0,lastSwap:null,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
+const ui={hide:{},glow:{},lastEv:0,lastDrop:0,lastSwap:null,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
 let poll=null,toastT=null,bannerT=null,flipT=null,clockSkew=0;
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),3200)}
@@ -121,9 +121,10 @@ function setView(v){
   ui.lastLog=v.log.length?v.log[v.log.length-1].n:0;
   if(!myPower())ui.p9=null;
   clearTimeout(flipT);
-  if(v.phase==='peek'&&v.flipAt){
-    const wait=Math.max(0,v.flipAt-(Date.now()+clockSkew))+300;
-    flipT=setTimeout(()=>{if(V&&V.phase==='peek')act('tick')},wait);
+  const due=v.phase==='peek'?v.flipAt:(v.phase==='play'&&v.step==='ending')?v.endAt:null;
+  if(due){
+    const wait=Math.max(0,due-(Date.now()+clockSkew))+300;
+    flipT=setTimeout(()=>{if(V&&(V.phase==='peek'||V.step==='ending'))act('tick')},wait);
   }
   render();
   if(!ui.drag)tableFx(prevV,v,first?null:before);
@@ -187,6 +188,30 @@ function fly(a,b,{card=null,delay=0,dur=460,spin=0,hide=null}={}){
     {transform:`translate(${dx}px,${dy}px) rotate(${spin}deg) scale(${k})`}
   ],{duration:dur,delay,easing:'cubic-bezier(.3,.55,.25,1)',fill:'both'});
   anim.finished.then(()=>{el.remove();if(hide)hide.style.visibility=''}).catch(()=>el.remove());
+}
+// scambio col Cavallo: le due carte si alzano, si incrociano lentamente e le caselle d'arrivo restano illuminate
+function crossFx(a,b,ka,kb){
+  const keyA=ka.join(':'), keyB=kb.join(':');
+  const T=reduceMotion()?0:1500, n=Date.now();
+  ui.hide[keyA]=ui.hide[keyB]=n+T;
+  ui.glow[keyA]=ui.glow[keyB]=n+T+2200;
+  swish();setTimeout(()=>tap(0,.3),T);
+  render();
+  setTimeout(render,T+20);setTimeout(render,T+2250);
+  if(!a||!b||!T)return;
+  const one=(from,to)=>{
+    const el=document.createElement('span');el.className='card flyer crossing';el.innerHTML=svgOf('c-back');
+    el.style.cssText=`left:${from.x}px;top:${from.y}px;width:${from.w}px`;document.body.appendChild(el);
+    const dx=to.x-from.x+(to.w-from.w)/2, dy=to.y-from.y+(to.h-from.h)/2, k=to.w/from.w, up=Math.min(70,Math.hypot(dx,dy)*.25)+20;
+    el.animate([
+      {transform:'translate(0,0) scale(1) rotate(0deg)'},
+      {offset:.18,transform:'translate(0,-14px) scale(1.3) rotate(-6deg)'},
+      {offset:.55,transform:`translate(${dx*.5}px,${dy*.5-up}px) scale(${(1.3+k*1.3)/2}) rotate(4deg)`},
+      {offset:.85,transform:`translate(${dx}px,${dy-14}px) scale(${k*1.3}) rotate(0deg)`},
+      {transform:`translate(${dx}px,${dy}px) scale(${k}) rotate(0deg)`}
+    ],{duration:T,easing:'cubic-bezier(.45,.05,.3,1)'}).finished.then(()=>el.remove()).catch(()=>el.remove());
+  };
+  one(a,b);one(b,a);
 }
 // una carta che si solleva un attimo (qualcuno la sta guardando)
 function lift(el,ms=1000){if(!el||reduceMotion())return;el.animate([{transform:'none'},{offset:.2,transform:'translateY(-9px) rotate(-7deg) scale(1.12)'},{offset:.8,transform:'translateY(-9px) rotate(-7deg) scale(1.12)'},{transform:'none'}],{duration:ms,easing:'cubic-bezier(.3,.55,.25,1)'})}
@@ -263,9 +288,8 @@ function tableFx(prev,v,before){
          if(T)setTimeout(()=>tap(0,.3),T*.15);}
         break;
       case 'cross':{
-        swish();
         const a=bs[e.slot]||rectOf(slotEl(e.by,e.slot)), b=(before.slots[e.target]||[])[e.tslot]||rectOf(slotEl(e.target,e.tslot));
-        fly(a,b,{spin:12,dur:560});fly(b,a,{spin:-12,dur:560,delay:60});
+        crossFx(a,b,[e.by,e.slot],[e.target,e.tslot]);
         break;}
     }
   }
@@ -409,6 +433,8 @@ function lobbyHTML(){
   ${rulesHTML()}`;
 }
 
+// caselle da nascondere (carta in volo) o illuminare (appena scambiata)
+const mark=(pid,j)=>{const k=pid+':'+j,n=Date.now();return (ui.hide[k]>n?' gone':'')+(ui.glow[k]>n?' swapped':'')};
 // posti intorno al tavolo: io in basso, gli altri in senso orario da sinistra a destra
 function seatSpots(k){
   if(k===1)return [270];
@@ -424,6 +450,10 @@ function gameHTML(){
   else if(V.phase==='peek'){
     if(!m.peeked){mine=true;say=`Tocca 2 carte da guardare (${ui.peek.length} di 2). Restano scoperte pochi secondi`}
     else say=V.flipAt?'Tutti hanno guardato: tra pochi secondi si gira la prima carta':'Aspetta che gli altri guardino le loro carte';
+  }else if(V.step==='ending'){
+    mine=true;
+    const left=Math.max(0,(V.endAt||0)-(Date.now()+clockSkew));
+    say=`<span>Ultimo giro finito: pochi secondi per un doppione</span><span class="endbar"><i style="animation-duration:${left}ms"></i></span>`;
   }else if(pw){mine=true;
     const more=pws.length>1?`<span class="pw">${pws.length} poteri</span>`:'';
     if(pw.type===10)say=`<span>Re: tocca una tua carta per guardarla</span>${more}`;
@@ -449,7 +479,7 @@ function gameHTML(){
     const holding=V.held&&V.turnId===p.id;
     return `<div class="oseat ${tight?'tight':''} ${p.id===V.turnId?'turn':''} ${p.out?'out':''}" data-pid="${p.id}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--oc:${oc}px">
       <button class="who" data-x="seat" data-t="${p.id}" ${host?'':'tabindex="-1"'}>${ava(p)}<span class="nm">${esc(p.name)}</span></button>
-      <div class="ogrid">${p.slots.map((x,j)=>x?back(pick9&&!p.out&&ui.p9!=null?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):`<span class="card empty" data-j="${j}" style="visibility:hidden"></span>`).join('')}</div>
+      <div class="ogrid">${p.slots.map((x,j)=>x?back((pick9&&!p.out&&ui.p9!=null?'can':'')+mark(p.id,j),`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):`<span class="card empty" data-j="${j}" style="visibility:hidden"></span>`).join('')}</div>
       ${holding?`<span class="ohold">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata da '+esc(p.name),'span')}</span>`:''}
       <div class="meta">${p.id===V.turnId?'<span class="tag">di turno</span> ':''}${p.out?'fuori':V.settings.mode==='vite'?livesDots(p.lives,V.settings.lives):`${p.total} punti`}${p.id===V.knockedBy?' · ha bussato':''}</div>
     </div>`;
@@ -471,7 +501,7 @@ function gameHTML(){
     const sel=ui.peek.includes(i)||ui.p9===i;
     const drag=playing?'data-drag="mine"':'';
     const show=f&&f.until>now;
-    return card3d('m'+i,show?f.card:null,!!show,`${sel?'sel':''} ${!show&&canTap&&!sel?'can':''}`,`data-m="${i}" ${drag}`,'button',show?'':`Tua carta ${i+1}`);
+    return card3d('m'+i,show?f.card:null,!!show,`${sel?'sel':''} ${!show&&canTap&&!sel?'can':''}${mark(V.me.id,i)}`,`data-m="${i}" ${drag}`,'button',show?'':`Tua carta ${i+1}`);
   }).join('');
   const btn=[];
   if(playing){

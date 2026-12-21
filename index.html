@@ -138,6 +138,7 @@ h2.sec{font-size:15px;font-weight:600;color:var(--text2);margin:22px 0 4px}
 .pile.held .card{width:clamp(92px,27vw,112px)}
 .pile.held{color:var(--lemon)}
 .say{margin:14px 0 0;text-align:center;font-size:15px;color:var(--text2);min-height:44px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:0 6px}
+.say{flex-direction:column}
 .say.mine{color:var(--lemon-ink);font-weight:600;background:var(--lemon);border-radius:12px;padding:10px 14px;margin-left:auto;margin-right:auto;max-width:440px}
 .say .pw{padding:1px 8px;border-radius:6px;background:var(--lemon-ink);color:var(--lemon);font-size:12px}
 .myhand{display:grid;grid-template-columns:repeat(2,auto);justify-content:center;gap:14px 18px;margin:14px 0 8px}
@@ -150,6 +151,13 @@ h2.sec{font-size:15px;font-weight:600;color:var(--text2);margin:22px 0 4px}
 .ghost{position:fixed;left:0;top:0;pointer-events:none;z-index:40;filter:drop-shadow(0 14px 18px rgba(0,0,0,.5))}
 .ghost::before{display:none}
 .flyer{position:fixed;z-index:36;pointer-events:none;filter:drop-shadow(0 10px 14px rgba(0,0,0,.45));will-change:transform}
+.flyer.crossing{filter:drop-shadow(0 12px 16px rgba(0,0,0,.5));outline:3px solid var(--lemon);outline-offset:1px;border-radius:5px}
+.card.gone{visibility:hidden}
+.card.swapped::after{content:"";position:absolute;inset:-4px;border-radius:8px;box-shadow:0 0 0 2px var(--lemon),0 0 16px 3px rgba(243,198,35,.75);animation:glowout 2.2s ease-out forwards}
+@keyframes glowout{0%,60%{opacity:1}100%{opacity:0}}
+.endbar{display:block;width:100%;height:6px;border-radius:3px;background:rgba(43,34,0,.2);overflow:hidden;margin-top:6px}
+.endbar i{display:block;height:100%;background:var(--lemon-ink);border-radius:3px;animation:shrink linear forwards}
+@keyframes shrink{from{width:100%}to{width:0}}
 .flyer.miss{perspective:600px;filter:drop-shadow(0 12px 16px rgba(0,0,0,.5))}
 .flyer.miss .inner{position:absolute;inset:0;transform-style:preserve-3d}
 .flyer.miss .side{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:7px;overflow:hidden}
