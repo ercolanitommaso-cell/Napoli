@@ -442,8 +442,8 @@ function gameHTML(){
   const idx=V.players.findIndex(p=>p.id===V.me.id);
   const opps=[];for(let i=1;i<V.players.length;i++){const p=V.players[(idx+i)%V.players.length];if(!p.removed)opps.push(p)}
   const k=opps.length, spots=seatSpots(k);
-  const ringH=k<=1?290:k<=2?320:k<=3?340:k<=5?420:470, oc=k<=3?30:k<=5?24:20, tight=k>=4;
-  const cy=62;
+  const ringH=k<=1?340:k<=2?320:k<=3?340:k<=5?420:470, oc=k<=3?30:k<=5?24:20, tight=k>=4;
+  const cy=k===1?70:62;
   const seats=opps.map((p,i)=>{
     const a=spots[i]*Math.PI/180, x=50+41*Math.cos(a), y=cy+44*Math.sin(a);
     const holding=V.held&&V.turnId===p.id;
