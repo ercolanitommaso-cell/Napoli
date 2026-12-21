@@ -59,7 +59,7 @@ const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 
 let S=store.get('napoli-session',null);
 let V=null;
-const ui={lastDrop:0,lastSwap:null,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
+const ui={lastEv:0,lastDrop:0,lastSwap:null,peek:[],p9:null,flash:{},busy:false,sheet:null,lastLog:0,lastTop:undefined,drag:null,dirty:false,noClick:0,shown:{},next:{}};
 let poll=null,toastT=null,bannerT=null,flipT=null,clockSkew=0;
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),3200)}
@@ -116,6 +116,7 @@ function setView(v){
   }
   if(changed)store.set(seenKey,[...seen].slice(-60));
   const fresh=first?[]:v.log.filter(e=>e.n>ui.lastLog);
+  if(first)ui.lastEv=Math.max(0,...(v.events||[]).map(e=>e.n));
   for(const e of fresh)showBanner(e);
   ui.lastLog=v.log.length?v.log[v.log.length-1].n:0;
   if(!myPower())ui.p9=null;
@@ -125,7 +126,7 @@ function setView(v){
     flipT=setTimeout(()=>{if(V&&V.phase==='peek')act('tick')},wait);
   }
   render();
-  if(before&&!ui.drag)tableFx(prevV,v,fresh,before);
+  if(!ui.drag)tableFx(prevV,v,first?null:before);
 }
 // ---------- suoni (generati, niente file) ----------
 let actx=null;
@@ -161,10 +162,15 @@ const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 
 // ---------- carte in volo sul tavolo ----------
 const rectOf=el=>{if(!el)return null;const r=el.getBoundingClientRect();return r.width?{x:r.left,y:r.top,w:r.width,h:r.height}:null};
+const slotEl=(pid,j)=>pid===V.me.id?document.querySelector(`.myhand [data-m="${j}"]`):document.querySelector(`.oseat[data-pid="${pid}"] .ogrid [data-j="${j}"]`);
 function snapRects(){
-  const seats={};document.querySelectorAll('.seat[data-pid]').forEach(s=>seats[s.dataset.pid]=rectOf(s.querySelector('.hand .card'))||rectOf(s));
-  return {held:rectOf(document.querySelector('.pile.held .card')),discard:rectOf(document.querySelector('[data-zone=discard] .card')),
-    deck:rectOf(document.querySelector('[data-x=draw] .stack')),seats,mine:[...document.querySelectorAll('.myhand [data-m]')].map(rectOf)};
+  const slots={},holds={};
+  document.querySelectorAll('.oseat[data-pid]').forEach(s=>{
+    slots[s.dataset.pid]=[...s.querySelectorAll('.ogrid [data-j]')].map(rectOf);
+    holds[s.dataset.pid]=rectOf(s.querySelector('.ohold .card'))||rectOf(s.querySelector('.ogrid'));
+  });
+  if(V&&V.me){slots[V.me.id]=[...document.querySelectorAll('.myhand [data-m]')].map(rectOf);holds[V.me.id]=rectOf(document.querySelector('.pile.held .card'))}
+  return {slots,holds,discard:rectOf(document.querySelector('[data-zone=discard] .card')),deck:rectOf(document.querySelector('[data-x=draw] .stack'))};
 }
 function fly(a,b,{card=null,delay=0,dur=460,spin=0,hide=null}={}){
   if(!a||!b||reduceMotion())return;
@@ -176,69 +182,110 @@ function fly(a,b,{card=null,delay=0,dur=460,spin=0,hide=null}={}){
   const dx=b.x-a.x+(b.w-a.w)/2, dy=b.y-a.y+(b.h-a.h)/2, k=b.w/a.w, lift=Math.min(60,Math.hypot(dx,dy)*.18);
   if(hide)hide.style.visibility='hidden';
   const anim=el.animate([
-    {transform:'translate(0,0) rotate(0deg) scale(1)',opacity:1},
-    {offset:.55,transform:`translate(${dx*.55}px,${dy*.55-lift}px) rotate(${spin*.6}deg) scale(${(1+k)/2*1.08})`,opacity:1},
-    {transform:`translate(${dx}px,${dy}px) rotate(${spin}deg) scale(${k})`,opacity:1}
+    {transform:'translate(0,0) rotate(0deg) scale(1)'},
+    {offset:.55,transform:`translate(${dx*.55}px,${dy*.55-lift}px) rotate(${spin*.6}deg) scale(${(1+k)/2*1.08})`},
+    {transform:`translate(${dx}px,${dy}px) rotate(${spin}deg) scale(${k})`}
   ],{duration:dur,delay,easing:'cubic-bezier(.3,.55,.25,1)',fill:'both'});
   anim.finished.then(()=>{el.remove();if(hide)hide.style.visibility=''}).catch(()=>el.remove());
 }
-function whoIs(text){
-  let best=null;
-  for(const p of V.players)if(text.startsWith(p.name+' ')&&(!best||p.name.length>best.name.length))best=p;
-  return best;
+// una carta che si solleva un attimo (qualcuno la sta guardando)
+function lift(el,ms=1000){if(!el||reduceMotion())return;el.animate([{transform:'none'},{offset:.2,transform:'translateY(-9px) rotate(-7deg) scale(1.12)'},{offset:.8,transform:'translateY(-9px) rotate(-7deg) scale(1.12)'},{transform:'none'}],{duration:ms,easing:'cubic-bezier(.3,.55,.25,1)'})}
+// doppione sbagliato: la carta va sugli scarti scoperta, resta lì un momento perché la vedano tutti,
+// poi torna coperta al suo posto
+function missFx(from,pile,card){
+  if(!from||!pile||reduceMotion())return 0;
+  const el=document.createElement('span');el.className='card flyer miss';
+  el.innerHTML=`<span class="inner"><span class="side back">${svgOf('c-back')}</span><span class="side front">${svgOf('c-'+card)}</span></span>`;
+  el.style.cssText=`left:${from.x}px;top:${from.y}px;width:${from.w}px`;document.body.appendChild(el);
+  const dx=pile.x-from.x+(pile.w-from.w)/2, dy=pile.y-from.y+(pile.h-from.h)/2, k=pile.w/from.w*1.15;
+  const T=2700;
+  el.animate([
+    {transform:'translate(0,0) rotate(0deg) scale(1)'},
+    {offset:.13,transform:`translate(${dx}px,${dy-10}px) rotate(14deg) scale(${k})`},
+    {offset:.17,transform:`translate(${dx}px,${dy}px) rotate(10deg) scale(${k})`},
+    {offset:.78,transform:`translate(${dx}px,${dy}px) rotate(10deg) scale(${k})`},
+    {transform:'translate(0,0) rotate(0deg) scale(1)'}
+  ],{duration:T,easing:'cubic-bezier(.3,.55,.25,1)'});
+  el.querySelector('.inner').animate([{transform:'rotateY(180deg)'},{offset:.78,transform:'rotateY(180deg)'},{offset:.9,transform:'rotateY(90deg)'},{transform:'rotateY(0deg)'}],{duration:T,fill:'both'});
+  setTimeout(()=>el.remove(),T+30);
+  return T;
 }
-function tableFx(prev,v,fresh,before){
+function showOff(r,card){
+  if(!r||reduceMotion())return;
+  const el=document.createElement('span');el.className='card flyer';el.innerHTML=svgOf('c-'+card);
+  el.style.cssText=`left:${r.x}px;top:${r.y}px;width:${r.w}px`;document.body.appendChild(el);
+  el.animate([{transform:'translateY(0) rotateY(90deg) scale(1)'},{offset:.15,transform:'translateY(-14px) rotateY(0deg) scale(1.5)'},{offset:.8,transform:'translateY(-14px) rotateY(0deg) scale(1.5)'},{transform:'translateY(0) rotateY(90deg) scale(1)'}],{duration:1500,easing:'ease-out'}).finished.then(()=>el.remove()).catch(()=>el.remove());
+}
+function tableFx(prev,v,before){
+  const evs=(v.events||[]).filter(e=>e.n>ui.lastEv);
+  ui.lastEv=Math.max(ui.lastEv,...(v.events||[]).map(e=>e.n),0);
+  if(!before)return;
   const now=snapRects();
+  const meId=V.me.id;
   const discardEl=document.querySelector('[data-zone=discard] .card');
-  const mine=V.me.id;
-  let dealt=false;
-  for(const e of fresh){
-    const t=e.t, p=whoIs(t), isMe=p&&p.id===mine;
-    const seat=p&&(isMe?null:(now.seats[p.id]||before.seats[p.id]));
-    if(/^Mano \d+: ognuno guarda/.test(t)&&!dealt){dealt=true;dealFx(now);continue}
-    if(/ pesca dal mazzo$/.test(t)){swish();if(!isMe)fly(before.deck||now.deck,seat,{spin:-8});continue}
-    if(/ prende .* dagli scarti$/.test(t)){swish();if(!isMe)fly(before.discard,seat,{card:prev&&prev.discardTop,spin:6});continue}
-    if(/ (scarta|cambia una carta e scarta) /.test(t)){
-      tap(.22);
-      const from=isMe?(Date.now()-ui.lastDrop<900?null:(/cambia/.test(t)&&ui.lastSwap!=null?before.mine[ui.lastSwap]:before.held)):seat;
-      fly(from,now.discard,{card:v.discardTop,spin:isMe?-14:18,hide:discardEl,dur:430});
-      continue;
+  const recentDrop=Date.now()-ui.lastDrop<900;
+  for(const e of evs){
+    const mine=e.by===meId;
+    const seatEl=e.by&&document.querySelector(`.oseat[data-pid="${e.by}"]`);
+    const bs=(before.slots[e.by]||[]);
+    switch(e.type){
+      case 'deal':dealFx(now);break;
+      case 'flip':swish(.05);break;
+      case 'look':
+        if(!mine)(e.slots||[]).forEach((j,i)=>setTimeout(()=>lift(slotEl(e.by,j)),i*120));
+        break;
+      case 'knock':
+        tap(0,.6,420);tap(.16,.6,420);buzz([30,80,30]);
+        if(seatEl&&!reduceMotion())seatEl.animate([{translate:'0 0'},{translate:'0 -6px'},{translate:'0 0'},{translate:'0 -6px'},{translate:'0 0'}],{duration:420});
+        break;
+      case 'draw':swish();if(!mine)fly(before.deck||now.deck,now.holds[e.by],{spin:-8});break;
+      case 'take':swish();if(!mine)fly(before.discard,now.holds[e.by],{card:e.card,spin:6});break;
+      case 'discard':
+        tap(.2);
+        if(!mine||!recentDrop)fly(before.holds[e.by],now.discard,{card:e.card,spin:mine?-14:18,hide:discardEl,dur:430});
+        break;
+      case 'swap':{
+        tap(.25);swish();
+        const to=rectOf(slotEl(e.by,e.slot));
+        if(!mine||!recentDrop)fly(before.holds[e.by],to,{card:mine&&prev&&prev.me?prev.me.held:null,spin:-6,dur:420});
+        fly(bs[e.slot]||to,now.discard,{card:e.card,spin:16,hide:discardEl,dur:460,delay:mine&&recentDrop?0:120});
+        break;}
+      case 'match':
+        tone([660,990],0,.1,.12);buzz(mine?[20,40,20]:15);
+        if(!mine||!recentDrop)fly(bs[e.slot],now.discard,{card:e.card,spin:22,hide:discardEl,dur:380});
+        break;
+      case 'miss':
+        tone([220,165],0,.1,.18,'sawtooth');if(mine)buzz([60,40,60]);
+        {const home=rectOf(slotEl(e.by,e.slot))||bs[e.slot];
+         const T=missFx(mine&&recentDrop?now.discard:home,now.discard,e.card);
+         if(mine&&recentDrop&&home){/* torna alla sua casella */}
+         if(e.pslot!=null)fly(now.deck,rectOf(slotEl(e.by,e.pslot)),{delay:(T||0)+150,spin:8});
+         if(T)setTimeout(()=>tap(0,.3),T*.15);}
+        break;
+      case 'cross':{
+        swish();
+        const a=bs[e.slot]||rectOf(slotEl(e.by,e.slot)), b=(before.slots[e.target]||[])[e.tslot]||rectOf(slotEl(e.target,e.tslot));
+        fly(a,b,{spin:12,dur:560});fly(b,a,{spin:-12,dur:560,delay:60});
+        break;}
     }
-    if(/ butta il doppione: /.test(t)){
-      tone([660,990],0,.1,.12);buzz(isMe?[20,40,20]:15);
-      if(!isMe)fly(seat,now.discard,{card:v.discardTop,spin:22,hide:discardEl,dur:380});
-      continue;
-    }
-    if(/ sbaglia il doppione/.test(t)){tone([220,165],0,.1,.18,'sawtooth');if(isMe)buzz([60,40,60]);if(!isMe)fly(now.deck,seat,{delay:120});continue}
-    if(/ bussa! /.test(t)){tap(0,.6,420);tap(.16,.6,420);buzz([30,80,30]);continue}
-    if(/ scambia una sua carta con una di /.test(t)){
-      const other=V.players.find(q=>t.endsWith(' '+q.name));
-      const a=isMe?before.mine[ui.lastSwap??0]:seat, b=other&&(other.id===mine?now.mine[0]:now.seats[other.id]);
-      swish();fly(a,b,{spin:10});fly(b,a,{spin:-10,delay:60});
-      continue;
-    }
-    if(/^Si gira la prima carta/.test(t)){swish(.05);continue}
-    if(/^Fine mano/.test(t)){tone([523,659,784],.1,.08,.16);continue}
   }
-  // tocca a te
-  if(prev&&prev.turnId!==mine&&v.turnId===mine&&v.phase==='play'){tone([740,988],0,.09,.12);buzz(25);document.querySelector('.felt')?.classList.add('myturn')}
+  for(const e of (v.log||[]).filter(e=>e.n>(prev?prev.log.at(-1)?.n||0:0)))if(/^Fine mano/.test(e.t))tone([523,659,784],.1,.08,.16);
+  if(prev&&prev.turnId!==meId&&v.turnId===meId&&v.phase==='play'){tone([740,988],0,.09,.12);buzz(25);document.querySelector('.felt')?.classList.add('myturn')}
 }
 function dealFx(now){
   if(reduceMotion())return;
-  const order=V.players.filter(p=>!p.out&&!p.removed);
-  const myCards=[...document.querySelectorAll('.myhand [data-m]')];
-  myCards.forEach(c=>c.style.visibility='hidden');
-  let n=0;
+  const order=[];const idx=V.players.findIndex(p=>p.id===V.me.id);
+  for(let i=1;i<=V.players.length;i++){const p=V.players[(idx+i)%V.players.length];if(!p.out&&!p.removed)order.push(p)}
+  const hidden=[];let n=0;
   for(let r=0;r<4;r++)for(const p of order){
-    const d=n*70;n++;
-    swish(d/1000,.12);
-    if(p.id===V.me.id){
-      const el=myCards[r];
-      if(!el)continue;
-      const to=rectOf(el);
-      setTimeout(()=>{fly(now.deck,to,{dur:380,spin:-6});setTimeout(()=>{el.style.visibility=''},380)},d);
-    }else fly(now.deck,now.seats[p.id],{delay:d,dur:380,spin:6});
+    const el=slotEl(p.id,r); if(!el)continue;
+    el.style.visibility='hidden';hidden.push(el);
+    const d=n*65;n++;
+    swish(d/1000,.1);
+    const to=rectOf(el);
+    setTimeout(()=>{fly(now.deck,to,{dur:360,spin:p.id===V.me.id?-6:8});setTimeout(()=>{el.style.visibility=''},360)},d);
   }
+  setTimeout(()=>hidden.forEach(el=>el.style.visibility=''),n*65+600);
 }
 
 async function refresh(){if(!S)return;try{const j=await api('view');setView(j.view)}catch(e){}}
@@ -291,9 +338,11 @@ function render(){
   const app=$('app');
   if(S&&!V){app.innerHTML=`<div class="bar"><span class="brand">${STAR}<b>Napoli</b></span></div><p style="color:var(--text2)">Mi collego alla partita…</p><button class="b-alt" data-a2="reset">Torna all'inizio</button>`;app.querySelector('[data-a2]').onclick=leave;return}
   if(!S){app.innerHTML=homeHTML();bindHome();return}
+  const screen=V.phase==='lobby'?'lobby':(V.phase==='handover'||V.phase==='over')?'res':'game';
   if(V.phase==='lobby')app.innerHTML=lobbyHTML();
-  else if(V.phase==='handover'||V.phase==='over')app.innerHTML=resultsHTML();
+  else if(screen==='res')app.innerHTML=resultsHTML();
   else app.innerHTML=gameHTML();
+  if(ui.screen!==screen){ui.screen=screen;window.scrollTo(0,0)}
   app.insertAdjacentHTML('beforeend',sheetHTML());
   applyFlips();
 }
@@ -360,6 +409,13 @@ function lobbyHTML(){
   ${rulesHTML()}`;
 }
 
+// posti intorno al tavolo: io in basso, gli altri in senso orario da sinistra a destra
+function seatSpots(k){
+  if(k===1)return [270];
+  if(k===2)return [218,322];
+  if(k===3)return [196,270,344];
+  return Array.from({length:k},(_,i)=>188+i*(164/(k-1)));
+}
 function gameHTML(){
   const m=me(), myTurn=V.turnId===V.me.id, pws=myPowers(), pw=pws[0];
   const top=V.discardTop, now=Date.now(), playing=V.phase==='play'&&!m.out;
@@ -382,24 +438,35 @@ function gameHTML(){
   }
   const pick9=pw&&pw.type===9;
   const host=V.me.isHost;
-  const seats=V.players.filter(p=>p.id!==V.me.id&&!p.removed).map(p=>`<div class="seat ${p.id===V.turnId?'turn':''} ${p.out?'out':''}" data-pid="${p.id}">
-    <button class="who" data-x="seat" data-t="${p.id}" ${host?'':'tabindex="-1"'}>${ava(p)}<span class="nm">${esc(p.name)}</span></button>
-    <div class="meta">${p.id===V.turnId?'<span class="tag">di turno</span> ':''}${p.out?'fuori':V.settings.mode==='vite'?livesDots(p.lives,V.settings.lives):`${p.total} punti`}${p.id===V.knockedBy?' · ha bussato':''}</div>
-    <div class="hand">${p.slots.map((x,j)=>x?back(pick9&&!p.out&&ui.p9!=null?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):'').join('')}</div></div>`).join('');
+  // avversari nell'ordine di gioco, a partire da chi viene dopo di me
+  const idx=V.players.findIndex(p=>p.id===V.me.id);
+  const opps=[];for(let i=1;i<V.players.length;i++){const p=V.players[(idx+i)%V.players.length];if(!p.removed)opps.push(p)}
+  const k=opps.length, spots=seatSpots(k);
+  const ringH=k<=1?290:k<=2?320:k<=3?340:k<=5?420:470, oc=k<=3?30:k<=5?24:20, tight=k>=4;
+  const cy=62;
+  const seats=opps.map((p,i)=>{
+    const a=spots[i]*Math.PI/180, x=50+41*Math.cos(a), y=cy+44*Math.sin(a);
+    const holding=V.held&&V.turnId===p.id;
+    return `<div class="oseat ${tight?'tight':''} ${p.id===V.turnId?'turn':''} ${p.out?'out':''}" data-pid="${p.id}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--oc:${oc}px">
+      <button class="who" data-x="seat" data-t="${p.id}" ${host?'':'tabindex="-1"'}>${ava(p)}<span class="nm">${esc(p.name)}</span></button>
+      <div class="ogrid">${p.slots.map((x,j)=>x?back(pick9&&!p.out&&ui.p9!=null?'can':'',`data-o="${p.id}" data-j="${j}"`,`Carta ${j+1} di ${esc(p.name)}`):`<span class="card empty" data-j="${j}" style="visibility:hidden"></span>`).join('')}</div>
+      ${holding?`<span class="ohold">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata da '+esc(p.name),'span')}</span>`:''}
+      <div class="meta">${p.id===V.turnId?'<span class="tag">di turno</span> ':''}${p.out?'fuori':V.settings.mode==='vite'?livesDots(p.lives,V.settings.lives):`${p.total} punti`}${p.id===V.knockedBy?' · ha bussato':''}</div>
+    </div>`;
+  }).join('');
   const startable=myTurn&&(V.step==='start'||V.step==='redraw');
   const topChanged=ui.lastTop!==undefined&&top!==ui.lastTop; ui.lastTop=top;
   const holding=myTurn&&V.me.held!=null;
   const topDrag=myTurn&&V.step==='start'&&top!=null;
-  const center=`<div class="mid">
+  const center=`<div class="mid" style="top:${cy}%">
     <button class="pile" data-x="draw" aria-label="Mazzo, ${V.deckCount} carte">${V.deckCount?`<span class="stack">${back(startable?'can':'','','Mazzo','span')}</span>`:'<span class="card empty"></span>'}<span>Mazzo ${V.deckCount}</span></button>
     ${holding?`<div class="pile held">${card3d('held',V.me.held,true,'','data-drag="held" data-x="discard"')}<span>Pescata</span></div>`:''}
-    ${V.held&&!myTurn?`<div class="pile">${V.held.card!=null?face(V.held.card,'','','span'):back('','','Carta pescata','span')}<span>Pescata da ${esc(nameOf(V.turnId))}</span></div>`:''}
     <div class="pile" data-zone="discard">${V.discardHidden?card3d('top',null,false,'','','span','Prima carta, ancora coperta'):top!=null?card3d('top',top,true,`${topDrag?'can':''} ${topChanged&&ui.shown.top&&ui.shown.top.up?'drop':''}`,topDrag?'data-drag="top" data-x="take"':'data-x="take"'):'<span class="card empty"></span>'}<span>Scarti</span></div>
   </div>`;
   const n=m.slots.length;
   const canTap=!m.out&&((V.phase==='peek'&&!m.peeked)||pw||(myTurn&&V.step==='holding'));
   const hand=m.slots.map((x,i)=>{
-    if(!x)return `<span class="card empty" style="visibility:hidden"></span>`;
+    if(!x)return `<span class="card empty" data-m="${i}" style="visibility:hidden"></span>`;
     const f=ui.flash[i];
     const sel=ui.peek.includes(i)||ui.p9===i;
     const drag=playing?'data-drag="mine"':'';
@@ -415,17 +482,16 @@ function gameHTML(){
     if(myTurn&&V.step==='redraw'){btn.push(`<button class="b-main" data-x="draw">Pesca ancora</button>`);btn.push(`<button class="b-alt" data-x="pass">Finisci il turno</button>`)}
     if(pw)btn.push(`<button class="b-alt" data-x="skip">Non usare il potere</button>`);
   }
-  return `<div class="bar"><span class="brand">${STAR}<b>Mano ${V.handNo}</b></span>${V.knockedBy?`<span class="chip last">Ultimo giro</span>`:''}<span class="sp"></span><span class="me">${ava(m)}${esc(m.name)}</span></div>
-  <div class="seats">${seats}</div>
-  <div class="felt">${center}
+  return `<div class="bar"><span class="brand">${STAR}<b>Mano ${V.handNo}</b></span>${V.knockedBy?`<span class="chip last">Ultimo giro</span>`:''}<span class="sp"></span><button class="b-alt" data-x="menu" style="min-height:36px;padding:0 12px;font-size:14px">Menu</button></div>
+  <div class="felt">
+    <div class="ring" style="height:${ringH}px">${seats}${center}</div>
     <div class="say ${mine?'mine':''}" aria-live="polite">${say}</div>
     <div class="myhand ${n>4?'wide':''}">${hand}</div>
-    <div class="mylabel">Le tue carte ${V.settings.mode==='vite'?livesDots(m.lives,V.settings.lives):`· <b>${m.total}</b> punti`}</div>
-    ${playing&&top!=null?`<div class="hint">Doppione: trascina la tua carta uguale sugli scarti</div>`:''}
+    <div class="mylabel">${ava(m)} <b style="color:var(--text)">${esc(m.name)}</b> ${V.settings.mode==='vite'?livesDots(m.lives,V.settings.lives):`· <b>${m.total}</b> punti`}</div>
   </div>
   <div class="dock">${btn.join('')}</div>
-  <div class="feed">${V.log.slice(-4).reverse().map(l=>`<div>${esc(l.t)}</div>`).join('')}</div>
-  <div class="foot"><button class="b-alt" data-x="menu">Menu</button></div>`;
+  ${playing&&top!=null?`<div class="hint">Doppione: trascina la tua carta uguale sugli scarti</div>`:''}
+  <div class="feed">${V.log.slice(-3).reverse().map(l=>`<div>${esc(l.t)}</div>`).join('')}</div>`;
 }
 
 function resultsHTML(){
@@ -534,7 +600,7 @@ function zonesFor(kind){
   const z=[];
   const pw=myPower();
   if(kind==='held'){z.push(...document.querySelectorAll('[data-zone=discard]'),...document.querySelectorAll('.myhand [data-m]'))}
-  if(kind==='mine'){z.push(...document.querySelectorAll('[data-zone=discard]'));if(pw&&pw.type===9)z.push(...document.querySelectorAll('.seat [data-o]'))}
+  if(kind==='mine'){z.push(...document.querySelectorAll('[data-zone=discard]'));if(pw&&pw.type===9)z.push(...document.querySelectorAll('.oseat [data-o]'))}
   if(kind==='top')z.push(...document.querySelectorAll('.myhand [data-m]'));
   return z;
 }
