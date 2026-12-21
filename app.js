@@ -371,7 +371,7 @@ function rulesHTML(){
   <p>Al tuo turno peschi dal mazzo o prendi l'ultimo scarto. Poi scarti quella carta, oppure la tieni al posto di una delle tue e scarti quella.</p>
   <p>Dall'Asso al 7 le carte valgono il loro numero. Il Fante vale 0, il Cavallo 9, il Re 10. Se scarti il Cavallo scambi una tua carta con una di un avversario. Se scarti il Re guardi una tua carta. Se ne scarti due, il potere vale due volte.</p>
   <p>Se peschi dal mazzo una carta uguale all'ultima scartata e la scarti, puoi pescare ancora, una volta per turno.</p>
-  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può trascinarla sugli scarti. Vale solo il primo. Se sbagli, la carta resta scoperta un momento, poi la riprendi, ne peschi un'altra e puoi riprovare. Sopra una carta che hai buttato tu non puoi buttarne un'altra. Chi resta senza carte bussa da solo.</p>
+  <p><b>Doppione</b>: quando qualcuno scarta, chi ha una carta dello stesso numero può trascinarla sugli scarti. Vale solo il primo. Se sbagli, la carta resta scoperta un momento, poi la riprendi, ne peschi un'altra e puoi riprovare. Una volta fatto il doppione su una carta, nessuno ci può buttare sopra di nuovo. Chi resta senza carte bussa da solo.</p>
   <p>La prima carta degli scarti resta coperta finché tutti non hanno guardato le proprie carte, poi si gira.</p>
   <p>Quando pensi di avere pochi punti, <b>bussi</b>: gli altri fanno un ultimo turno. Chi ha più punti in mano perde la mano.</p></details>`;
 }
@@ -490,7 +490,7 @@ function gameHTML(){
     <div class="mylabel">${ava(m)} <b style="color:var(--text)">${esc(m.name)}</b> ${V.settings.mode==='vite'?livesDots(m.lives,V.settings.lives):`· <b>${m.total}</b> punti`}</div>
   </div>
   <div class="dock">${btn.join('')}</div>
-  ${playing&&top!=null?`<div class="hint">${V.myMatchedTop?"Questa carta l'hai buttata tu: aspetta il prossimo scarto":'Doppione: trascina la tua carta uguale sugli scarti'}</div>`:''}
+  ${playing&&top!=null?`<div class="hint">${V.topLocked?'Su questa carta il doppione è già stato fatto: aspetta il prossimo scarto':'Doppione: trascina la tua carta uguale sugli scarti'}</div>`:''}
   <div class="feed">${V.log.slice(-3).reverse().map(l=>`<div>${esc(l.t)}</div>`).join('')}</div>`;
 }
 
